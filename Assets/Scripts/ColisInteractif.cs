@@ -6,6 +6,11 @@ public class ColisInteractif : MonoBehaviour
     [Header("Données du colis (ScriptableObject)")]
     public DonneesColis donnees;
 
+    public void Initialiser(DonneesColis nouvellesDonnees)
+    {
+        donnees = nouvellesDonnees;
+    }
+
     public DonneesColis Ramasser()
     {
         if (donnees == null)

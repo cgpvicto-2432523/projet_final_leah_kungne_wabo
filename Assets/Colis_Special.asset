@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fbe261456834c3e47817995fa6c14b2b, type: 3}
+  m_Name: Colis_Special
+  m_EditorClassIdentifier: 
+  nomColis: Colis Special
+  type: 2
+  prefabColis: {fileID: 7483799576916455312, guid: d66a84fd3d8341a4fa08dc67325ca677, type: 3}
+  pointsLivraison: 3
+  bonusTemps: 2
+  limiteTempsExpress: 20
+  maxChocsObstacles: 2

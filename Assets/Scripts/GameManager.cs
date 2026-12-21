@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public class GameManager : MonoBehaviour
 {
@@ -7,19 +8,21 @@ public class GameManager : MonoBehaviour
     public enum EtatPartie
     {
         EnCours,
-        Victoire,
-        Defaite
+        EnPause,
+        Termine
     }
 
     [Header("Paramètres de la partie")]
     [Range(90f, 120f)]
     public float dureeTotale = 90f;
-    public int objectifLivraisons = 3;
 
     [Header("État actuel")]
     public EtatPartie etatActuel = EtatPartie.EnCours;
     public float tempsRestant;
     public int livraisonsEffectuees = 0;
+
+    [Header("UI")]
+    public UIManager uiManager;
 
     private void Awake()
     {
@@ -38,10 +41,10 @@ public class GameManager : MonoBehaviour
 
     public void DemarrerPartie()
     {
+        Time.timeScale = 1f;
         tempsRestant = dureeTotale;
         livraisonsEffectuees = 0;
         etatActuel = EtatPartie.EnCours;
-        Debug.Log($"Partie démarrée ! Temps : {tempsRestant}s | Objectif : {objectifLivraisons} livraisons");
     }
 
     private void Update()
@@ -54,9 +57,29 @@ public class GameManager : MonoBehaviour
         if (tempsRestant <= 0f)
         {
             tempsRestant = 0f;
-            etatActuel = EtatPartie.Defaite;
-            Debug.Log("Temps écoulé ! Défaite.");
+            TerminerPartie();
         }
+    }
+
+    public void BasculerPause()
+    {
+        if (etatActuel == EtatPartie.EnCours)
+        {
+            etatActuel = EtatPartie.EnPause;
+            uiManager?.AfficherPause(true);
+        }
+        else if (etatActuel == EtatPartie.EnPause)
+        {
+            ReprendrePartie();
+        }
+    }
+
+    public void ReprendrePartie()
+    {
+        if (etatActuel != EtatPartie.EnPause) return;
+
+        etatActuel = EtatPartie.EnCours;
+        uiManager?.AfficherPause(false);
     }
 
     public void AjouterLivraison(int points = 1, float bonusTemps = 0f)
@@ -66,13 +89,17 @@ public class GameManager : MonoBehaviour
 
         livraisonsEffectuees += points;
         tempsRestant += bonusTemps;
+    }
 
-        Debug.Log($"Livraison validée ! Score : {livraisonsEffectuees}/{objectifLivraisons} | Temps : {tempsRestant:F1}s");
+    private void TerminerPartie()
+    {
+        etatActuel = EtatPartie.Termine;
+        uiManager?.AfficherFin(livraisonsEffectuees, tempsRestant, dureeTotale);
+    }
 
-        if (livraisonsEffectuees >= objectifLivraisons)
-        {
-            etatActuel = EtatPartie.Victoire;
-            Debug.Log("Objectif atteint ! Victoire !");
-        }
+    public void RecommencerPartie()
+    {
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 }

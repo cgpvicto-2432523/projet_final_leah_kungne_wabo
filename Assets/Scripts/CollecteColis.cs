@@ -1,14 +1,11 @@
+using System;
 using UnityEngine;
 
 public class CollecteColis : MonoBehaviour
 {
-    [Header("Paramètres Raycast")]
-    public float distanceMax = 2.5f;
-    public float hauteurOrigine = 1.0f;
-    public LayerMask coucheColis = ~0;
-
     [Header("Affichage sur la tête")]
     public Transform pointTete;
+    public float echelleVisuelTete = 0.5f;
     private GameObject colisVisuelInstancie;
 
     [Header("État du colis transporté")]
@@ -16,8 +13,25 @@ public class CollecteColis : MonoBehaviour
     public float tempsEcouleTransport;
     public int chocsSubis;
 
+    [Header("Detection obstacles")]
+    public float delaiEntreChocs = 0.6f;
+    private float dernierChocTemps = -999f;
+
     [Header("Bonus actif")]
     public bool bouclierActif = false;
+
+    [Header("Audio")]
+    public AudioSource audioSource;
+    public AudioClip sonPrise;
+    public AudioClip sonLivraison;
+    public AudioClip sonChoc;
+    public AudioClip sonDestruction;
+
+    public bool EstEnLivraison { get; private set; }
+
+    public event Action<DonneesColis> OnColisPris;
+    public event Action<DonneesColis, int, float> OnColisLivre;
+    public event Action<DonneesColis, int> OnColisDetruit;
 
     private void Update()
     {
@@ -27,18 +41,6 @@ public class CollecteColis : MonoBehaviour
         if (colisActuel != null)
         {
             tempsEcouleTransport += Time.deltaTime;
-            return;
-        }
-
-        Vector3 origine = transform.position + Vector3.up * hauteurOrigine;
-        Debug.DrawRay(origine, transform.forward * distanceMax, Color.yellow);
-
-        if (Physics.Raycast(origine, transform.forward, out RaycastHit hit, distanceMax, coucheColis, QueryTriggerInteraction.Collide))
-        {
-            if (hit.collider.TryGetComponent(out ColisInteractif colis))
-            {
-                PrendreColis(colis.Ramasser());
-            }
         }
     }
 
@@ -51,6 +53,14 @@ public class CollecteColis : MonoBehaviour
         chocsSubis = 0;
 
         AfficherColisSurTete(nouveauColis);
+        if (audioSource != null && sonPrise != null) audioSource.PlayOneShot(sonPrise);
+
+        if (GestionnaireCommandes.Instance != null)
+        {
+            GestionnaireCommandes.Instance.SignalerColisRecupere();
+        }
+
+        OnColisPris?.Invoke(colisActuel);
         Debug.Log($"Colis pris : {colisActuel.nomColis} ({colisActuel.type})");
     }
 
@@ -64,14 +74,33 @@ public class CollecteColis : MonoBehaviour
             return;
         }
 
-        colisVisuelInstancie = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        colisVisuelInstancie.transform.SetParent(pointTete, false);
-        colisVisuelInstancie.transform.localScale = Vector3.one * 0.45f;
+        if (donnees != null && donnees.prefabColis != null)
+        {
+            colisVisuelInstancie = Instantiate(donnees.prefabColis, pointTete, false);
+            colisVisuelInstancie.transform.localPosition = Vector3.zero;
+            colisVisuelInstancie.transform.localRotation = Quaternion.identity;
+            colisVisuelInstancie.transform.localScale = Vector3.one * echelleVisuelTete;
 
-        Collider col = colisVisuelInstancie.GetComponent<Collider>();
-        if (col != null) Destroy(col);
+            if (colisVisuelInstancie.TryGetComponent(out ColisInteractif interactif))
+            {
+                Destroy(interactif);
+            }
+
+            foreach (Collider col in colisVisuelInstancie.GetComponentsInChildren<Collider>())
+            {
+                Destroy(col);
+            }
+        }
+        else
+        {
+            colisVisuelInstancie = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            colisVisuelInstancie.transform.SetParent(pointTete, false);
+            colisVisuelInstancie.transform.localScale = Vector3.one * 0.45f;
+
+            Collider col = colisVisuelInstancie.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+        }
     }
-
 
     private void SupprimerColisSurTete()
     {
@@ -80,6 +109,12 @@ public class CollecteColis : MonoBehaviour
             Destroy(colisVisuelInstancie);
             colisVisuelInstancie = null;
         }
+    }
+
+    public void ActiverBouclier()
+    {
+        bouclierActif = true;
+        Debug.Log("Bouclier activé !");
     }
 
     public void SubirChocObstacle()
@@ -98,27 +133,66 @@ public class CollecteColis : MonoBehaviour
 
         if (colisActuel.maxChocsObstacles >= 0 && chocsSubis > colisActuel.maxChocsObstacles)
         {
-            Debug.Log($"Colis détruit ({colisActuel.nomColis}) ! Trop de chocs.");
+            DonneesColis colisPerdu = colisActuel;
+            int chocsFinaux = chocsSubis;
+            Debug.Log($"Colis détruit ({colisPerdu.nomColis}) ! Trop de chocs.");
             colisActuel = null;
             SupprimerColisSurTete();
+            OnColisDetruit?.Invoke(colisPerdu, chocsFinaux);
         }
     }
 
     public void LivrerColis()
     {
-        if (colisActuel == null) return;
+        if (colisActuel == null || EstEnLivraison) return;
+        EstEnLivraison = true;
 
-        int pointsGagnes = colisActuel.pointsLivraison;
-        float tempsGagne = 0f;
-
-        if (colisActuel.type == TypeColis.Express && tempsEcouleTransport <= colisActuel.limiteTempsExpress)
+        try
         {
-            tempsGagne = colisActuel.bonusTemps;
-            Debug.Log($"Livraison Express réussie à temps ! +{tempsGagne}s");
+            DonneesColis colisLivre = colisActuel;
+            int pointsGagnes = colisLivre.pointsLivraison;
+            float tempsGagne = 0f;
+
+            colisActuel = null;
+            SupprimerColisSurTete();
+
+            if (GameManager.Instance != null)
+            {
+                GameManager.Instance.AjouterLivraison(pointsGagnes, tempsGagne);
+            }
+
+            if (GestionnaireCommandes.Instance != null)
+            {
+                GestionnaireCommandes.Instance.SignalerColisLivre();
+            }
+
+            OnColisLivre?.Invoke(colisLivre, pointsGagnes, tempsGagne);
+        }
+        finally
+        {
+            EstEnLivraison = false;
+        }
+    }
+
+    private void OnTriggerEnter(Collider other)
+    {
+        if (GameManager.Instance != null && GameManager.Instance.etatActuel != GameManager.EtatPartie.EnCours)
+            return;
+
+        if (colisActuel == null && other.TryGetComponent(out ColisInteractif colis))
+        {
+            PrendreColis(colis.Ramasser());
+            return;
         }
 
-        GameManager.Instance.AjouterLivraison(pointsGagnes, tempsGagne);
-        colisActuel = null;
-        SupprimerColisSurTete();
+        if (other.TryGetComponent(out Obstacle obstacle))
+        {
+            if (Time.time - dernierChocTemps >= delaiEntreChocs)
+            {
+                dernierChocTemps = Time.time;
+                Debug.Log($"Collision (Trigger) avec : {obstacle.nomObstacle}");
+                SubirChocObstacle();
+            }
+        }
     }
 }
