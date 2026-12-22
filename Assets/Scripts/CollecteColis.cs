@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using UnityEngine;
 
 public class CollecteColis : MonoBehaviour
@@ -6,16 +7,28 @@ public class CollecteColis : MonoBehaviour
     [Header("Affichage sur la tête")]
     public Transform pointTete;
     public float echelleVisuelTete = 0.5f;
-    private GameObject colisVisuelInstancie;
+    private GameObject colisVisuelTete;
+
+    [Header("Animation feedback (UI GOOD!)")]
+    public Animator animatorGood;
+    public string triggerGood = "Afficher";
 
     [Header("État du colis transporté")]
     public DonneesColis colisActuel;
     public float tempsEcouleTransport;
     public int chocsSubis;
 
-    [Header("Detection obstacles")]
+    [Header("Détection obstacles")]
     public float delaiEntreChocs = 0.6f;
     private float dernierChocTemps = -999f;
+
+    [Header("Invulnérabilité après choc")]
+    public float dureeInvulnerabilite = 1.2f;
+    public float intervalleClignotement = 0.12f;
+    public Renderer[] renderersJoueur;
+    public bool clignoterColisTete = true;
+    private bool estInvulnerable;
+    private Coroutine coroutineInvulnerabilite;
 
     [Header("Bonus actif")]
     public bool bouclierActif = false;
@@ -33,6 +46,27 @@ public class CollecteColis : MonoBehaviour
     public event Action<DonneesColis, int, float> OnColisLivre;
     public event Action<DonneesColis, int> OnColisDetruit;
 
+    private void Awake()
+    {
+        if (renderersJoueur == null || renderersJoueur.Length == 0)
+        {
+            renderersJoueur = GetComponentsInChildren<Renderer>();
+        }
+    }
+
+    private void OnDisable()
+    {
+        ArreterInvulnerabilite();
+    }
+
+    private void AfficherGood()
+    {
+        if (animatorGood != null && !string.IsNullOrEmpty(triggerGood))
+        {
+            animatorGood.SetTrigger(triggerGood);
+        }
+    }
+
     private void Update()
     {
         if (GameManager.Instance != null && GameManager.Instance.etatActuel != GameManager.EtatPartie.EnCours)
@@ -41,6 +75,21 @@ public class CollecteColis : MonoBehaviour
         if (colisActuel != null)
         {
             tempsEcouleTransport += Time.deltaTime;
+        }
+    }
+
+    private void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (GameManager.Instance != null && GameManager.Instance.etatActuel != GameManager.EtatPartie.EnCours)
+            return;
+
+        if (hit.collider.TryGetComponent(out Obstacle _))
+        {
+            if (!estInvulnerable && Time.time - dernierChocTemps >= delaiEntreChocs)
+            {
+                dernierChocTemps = Time.time;
+                SubirChocObstacle();
+            }
         }
     }
 
@@ -53,7 +102,7 @@ public class CollecteColis : MonoBehaviour
         chocsSubis = 0;
 
         AfficherColisSurTete(nouveauColis);
-        if (audioSource != null && sonPrise != null) audioSource.PlayOneShot(sonPrise);
+        JouerSon(sonPrise);
 
         if (GestionnaireCommandes.Instance != null)
         {
@@ -61,86 +110,163 @@ public class CollecteColis : MonoBehaviour
         }
 
         OnColisPris?.Invoke(colisActuel);
-        Debug.Log($"Colis pris : {colisActuel.nomColis} ({colisActuel.type})");
+        AfficherGood();
     }
 
     private void AfficherColisSurTete(DonneesColis donnees)
     {
         SupprimerColisSurTete();
 
-        if (pointTete == null)
-        {
-            Debug.LogWarning("PointTete n'est pas assigné sur CollecteColis !");
-            return;
-        }
+        if (pointTete == null) return;
 
         if (donnees != null && donnees.prefabColis != null)
         {
-            colisVisuelInstancie = Instantiate(donnees.prefabColis, pointTete, false);
-            colisVisuelInstancie.transform.localPosition = Vector3.zero;
-            colisVisuelInstancie.transform.localRotation = Quaternion.identity;
-            colisVisuelInstancie.transform.localScale = Vector3.one * echelleVisuelTete;
+            colisVisuelTete = Instantiate(donnees.prefabColis, pointTete, false);
+            colisVisuelTete.transform.localPosition = Vector3.zero;
+            colisVisuelTete.transform.localRotation = Quaternion.identity;
+            colisVisuelTete.transform.localScale = Vector3.one * echelleVisuelTete;
 
-            if (colisVisuelInstancie.TryGetComponent(out ColisInteractif interactif))
+            if (colisVisuelTete.TryGetComponent(out ColisInteractif interactif))
             {
                 Destroy(interactif);
             }
 
-            foreach (Collider col in colisVisuelInstancie.GetComponentsInChildren<Collider>())
+            foreach (Collider col in colisVisuelTete.GetComponentsInChildren<Collider>())
             {
                 Destroy(col);
             }
         }
         else
         {
-            colisVisuelInstancie = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            colisVisuelInstancie.transform.SetParent(pointTete, false);
-            colisVisuelInstancie.transform.localScale = Vector3.one * 0.45f;
+            colisVisuelTete = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            colisVisuelTete.transform.SetParent(pointTete, false);
+            colisVisuelTete.transform.localScale = Vector3.one * 0.45f;
 
-            Collider col = colisVisuelInstancie.GetComponent<Collider>();
+            Collider col = colisVisuelTete.GetComponent<Collider>();
             if (col != null) Destroy(col);
         }
     }
 
     private void SupprimerColisSurTete()
     {
-        if (colisVisuelInstancie != null)
+        if (colisVisuelTete != null)
         {
-            Destroy(colisVisuelInstancie);
-            colisVisuelInstancie = null;
+            Destroy(colisVisuelTete);
+            colisVisuelTete = null;
         }
     }
 
     public void ActiverBouclier()
     {
         bouclierActif = true;
-        Debug.Log("Bouclier activé !");
     }
 
     public void SubirChocObstacle()
     {
+        if (estInvulnerable) return;
+
         if (bouclierActif)
         {
             bouclierActif = false;
-            Debug.Log("Bouclier brisé ! Aucun dégât sur le colis.");
+            JouerSon(sonChoc);
+            DemarrerInvulnerabilite();
             return;
         }
 
-        if (colisActuel == null) return;
+        if (colisActuel == null)
+        {
+            JouerSon(sonChoc);
+            DemarrerInvulnerabilite();
+            return;
+        }
 
-        chocsSubis++;
-        Debug.Log($"Choc obstacle ! ({chocsSubis}/{colisActuel.maxChocsObstacles})");
+        chocsSubis += 1;
 
         if (colisActuel.maxChocsObstacles >= 0 && chocsSubis > colisActuel.maxChocsObstacles)
         {
             DonneesColis colisPerdu = colisActuel;
             int chocsFinaux = chocsSubis;
-            Debug.Log($"Colis détruit ({colisPerdu.nomColis}) ! Trop de chocs.");
             colisActuel = null;
             SupprimerColisSurTete();
+            JouerSon(sonDestruction);
+            DemarrerInvulnerabilite();
             OnColisDetruit?.Invoke(colisPerdu, chocsFinaux);
+            return;
+        }
+
+        JouerSon(sonChoc);
+        DemarrerInvulnerabilite();
+    }
+
+    private void DemarrerInvulnerabilite()
+    {
+        if (coroutineInvulnerabilite != null)
+        {
+            StopCoroutine(coroutineInvulnerabilite);
+        }
+        coroutineInvulnerabilite = StartCoroutine(RoutineInvulnerabilite());
+    }
+
+    private void ArreterInvulnerabilite()
+    {
+        if (coroutineInvulnerabilite != null)
+        {
+            StopCoroutine(coroutineInvulnerabilite);
+            coroutineInvulnerabilite = null;
+        }
+        estInvulnerable = false;
+        DefinirVisibilite(true);
+    }
+
+    private IEnumerator RoutineInvulnerabilite()
+    {
+        estInvulnerable = true;
+        float tempsEcoule = 0f;
+        bool estVisible = true;
+
+        while (tempsEcoule < dureeInvulnerabilite)
+        {
+            estVisible = !estVisible;
+            DefinirVisibilite(estVisible);
+
+            float pas = Mathf.Min(intervalleClignotement, dureeInvulnerabilite - tempsEcoule);
+            yield return new WaitForSeconds(pas);
+            tempsEcoule += pas;
+        }
+
+        DefinirVisibilite(true);
+        estInvulnerable = false;
+        coroutineInvulnerabilite = null;
+    }
+
+    private void DefinirVisibilite(bool estVisible)
+    {
+        if (renderersJoueur != null)
+        {
+            foreach (Renderer rendererJoueur in renderersJoueur)
+            {
+                if (rendererJoueur != null) rendererJoueur.enabled = estVisible;
+            }
+        }
+
+        if (clignoterColisTete && colisVisuelTete != null)
+        {
+            foreach (Renderer rendererColis in colisVisuelTete.GetComponentsInChildren<Renderer>())
+            {
+                if (rendererColis != null) rendererColis.enabled = estVisible;
+            }
         }
     }
+
+    // Debut du code Inspiré de https://docs.unity3d.com/6000.1/Documentation/ScriptReference/AudioSource.PlayOneShot.html
+    private void JouerSon(AudioClip clip)
+    {
+        if (audioSource != null && clip != null)
+        {
+            audioSource.PlayOneShot(clip);
+        }
+    }
+    // Fin du code 
 
     public void LivrerColis()
     {
@@ -155,6 +281,8 @@ public class CollecteColis : MonoBehaviour
 
             colisActuel = null;
             SupprimerColisSurTete();
+            JouerSon(sonLivraison);
+            AfficherGood();
 
             if (GameManager.Instance != null)
             {
@@ -185,12 +313,11 @@ public class CollecteColis : MonoBehaviour
             return;
         }
 
-        if (other.TryGetComponent(out Obstacle obstacle))
+        if (other.TryGetComponent(out Obstacle _))
         {
-            if (Time.time - dernierChocTemps >= delaiEntreChocs)
+            if (!estInvulnerable && Time.time - dernierChocTemps >= delaiEntreChocs)
             {
                 dernierChocTemps = Time.time;
-                Debug.Log($"Collision (Trigger) avec : {obstacle.nomObstacle}");
                 SubirChocObstacle();
             }
         }
